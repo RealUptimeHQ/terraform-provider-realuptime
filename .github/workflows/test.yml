@@ -1,5 +1,6 @@
 # Unit tests on every push to the public mirror. Acceptance tests (TF_ACC)
-# are not run here: they need a live account and a read_write key.
+# are not run here: they need a live account and a read_write key. Go is the
+# runner's own, which fetches the toolchain go.mod names (release.yml says why).
 name: test
 on:
   push:
@@ -11,11 +12,9 @@ jobs:
   unit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
-          go-version-file: go.mod
-          cache: true
+          persist-credentials: false
       - run: go mod download
       - run: go vet ./...
       - run: go test ./... -timeout 5m

@@ -1,9 +1,17 @@
 # Terraform Registry release flow (REA-226). Runs in the PUBLIC mirror repo
 # RealUptimeHQ/terraform-provider-realuptime, never in the monorepo (the
 # monorepo's CI is local-only; docs/ci.md). Triggered by a v* tag, which
-# scripts/publish-terraform-provider.mjs --tag vX.Y.Z pushes.
+# scripts/publish-terraform-provider.mjs --tag vX.Y.Z pushes. A tag whose run
+# failed is built again, from main's copy of this file, with
 #
-# Secrets the mirror repo needs (owner/lead, vaulted in 1Password first):
+#   gh workflow run release.yml -R RealUptimeHQ/terraform-provider-realuptime -f tag=vX.Y.Z
+#
+# The organization allows only listed actions pinned to a commit, so the one
+# action here is actions/checkout. Go is the runner's own, which fetches the
+# toolchain go.mod names, and GoReleaser is its official release, checked
+# against the checksum below.
+#
+# Secrets the mirror repo needs, both also in the password vault:
 #   GPG_PRIVATE_KEY  ASCII-armored private key whose public half is
 #                    registered on registry.terraform.io
 #   PASSPHRASE       its passphrase
@@ -12,29 +20,63 @@ on:
   push:
     tags:
       - "v*"
-permissions:
-  contents: write
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Released tag to build again, for example v0.1.3"
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
   goreleaser:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GORELEASER_VERSION: v2.20.7
+      GORELEASER_SHA256: 64e922d54505a8ac65e01b8d494833092c28310c49f4601a41a9d5bc7cda8553
+      # The signing key registered on registry.terraform.io.
+      GPG_KEY_ID: 7C2037C0F87E62DF
     steps:
-      - uses: actions/checkout@v4
+      - name: Tag is vX.Y.Z
+        shell: bash
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - name: Check out the tag
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
+          ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Import GPG key
-        uses: crazy-max/ghaction-import-gpg@v6
-        id: import_gpg
-        with:
-          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
-          passphrase: ${{ secrets.PASSPHRASE }}
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          args: release --clean
+          persist-credentials: false
+      - name: Install GoReleaser
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o goreleaser.tar.gz "https://github.com/goreleaser/goreleaser/releases/download/$GORELEASER_VERSION/goreleaser_Linux_x86_64.tar.gz"
+          echo "$GORELEASER_SHA256  goreleaser.tar.gz" | shasum -a 256 -c -
+          tar -xzf goreleaser.tar.gz goreleaser
+      - name: Build, sign and publish
+        shell: bash
         env:
-          GPG_FINGERPRINT: ${{ steps.import_gpg.outputs.fingerprint }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          PASSPHRASE: ${{ secrets.PASSPHRASE }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          trap 'gpgconf --kill gpg-agent || true; rm -rf "$GNUPGHOME"' EXIT
+          printf '%s' "$PASSPHRASE" > "$GNUPGHOME/passphrase"
+          printf 'pinentry-mode loopback\npassphrase-file %s\n' "$GNUPGHOME/passphrase" > "$GNUPGHOME/gpg.conf"
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --quiet --import
+          unset GPG_PRIVATE_KEY PASSPHRASE
+          GPG_FINGERPRINT="$(gpg --batch --with-colons --list-secret-keys "$GPG_KEY_ID" | awk -F: '$1 == "fpr" { print $10; exit }')"
+          export GPG_FINGERPRINT
+          [[ "$GPG_FINGERPRINT" == *"$GPG_KEY_ID" ]]
+          "$RUNNER_TEMP/goreleaser" release --clean
