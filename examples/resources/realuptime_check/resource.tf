@@ -1,9 +1,9 @@
-# An http monitor probed from two regions every 60 seconds, failing unless
+# An http monitor probed from two regions every 180 seconds, failing unless
 # the response is a 2xx whose body contains "ok".
 resource "realuptime_check" "api" {
   name             = "Public API"
   url              = "https://api.example.com/health"
-  interval_seconds = 60
+  interval_seconds = 180
   regions          = ["iad", "fra"]
 
   assertion_status_min = 200
