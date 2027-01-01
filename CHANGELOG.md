@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4 (2027-01-01)
+
+
+### Bug Fixes
+
+* keep a check's assertions when its url, name, interval or regions change (ENG-247)
+
 ## 0.1.3 (2026-12-23)
 
 

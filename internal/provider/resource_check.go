@@ -310,12 +310,10 @@ func (r *checkResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		patchNeeded = true
 	}
 	if patchNeeded {
-		updated, err := r.client.UpdateCheck(ctx, id, patch)
-		if err != nil {
+		if _, err := r.client.UpdateCheck(ctx, id, patch); err != nil {
 			resp.Diagnostics.AddError("Updating check failed", err.Error())
 			return
 		}
-		latest = updated
 	}
 
 	if assertionsChanged(&plan, &state) {
@@ -328,7 +326,6 @@ func (r *checkResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	}
 
 	if latest == nil {
-		// Nothing the API can change was changed; refresh so computed values stay honest.
 		c, err := r.client.GetCheck(ctx, id)
 		if err != nil {
 			resp.Diagnostics.AddError("Reading check failed", err.Error())
